@@ -41,4 +41,15 @@ class LinkValidatorTest {
         assertTrue(result.ok)
         assertTrue(result.message?.contains("offline") == true)
     }
+
+    @Test
+    fun decodesPercentEncodedAndPlusPaths() {
+        val markdown = directory.resolve("readme.md")
+        Files.writeString(markdown, "")
+        Files.writeString(directory.resolve("my file.txt"), "content")
+        Files.writeString(directory.resolve("a+b.txt"), "content")
+
+        assertTrue(LinkValidator.validate(Link(markdown, 1, "my%20file.txt"), false, 1000).ok)
+        assertTrue(LinkValidator.validate(Link(markdown, 2, "a+b.txt"), false, 1000).ok)
+    }
 }

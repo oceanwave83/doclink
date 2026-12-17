@@ -66,6 +66,10 @@ fun parseArgs(args: Array<String>): Options {
                     System.err.println("Invalid timeout value: ${args[index + 1]}")
                     exitProcess(2)
                 }
+                if (timeoutMs < 0) {
+                    System.err.println("Invalid timeout value: ${args[index + 1]}")
+                    exitProcess(2)
+                }
                 index += 2
             }
             else -> {
@@ -104,7 +108,7 @@ fun collectMarkdownFiles(paths: List<String>): List<Path> {
         }
     }
 
-    return result.sorted()
+    return result.distinct().sorted()
 }
 
 fun isMarkdown(path: Path): Boolean {

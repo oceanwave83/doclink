@@ -25,4 +25,26 @@ class MarkdownLinkExtractorTest {
         assertEquals(2, links[0].line)
         assertEquals("https://example.com/x", links[1].target)
     }
+
+    @Test
+    fun extractsLinksWithBalancedParentheses() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(file, "[x](https://example.com/a_(b))\n")
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("https://example.com/a_(b)", links[0].target)
+    }
+
+    @Test
+    fun extractsAngleBracketDestinations() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(file, "[x](<a b>)\n")
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("a b", links[0].target)
+    }
 }

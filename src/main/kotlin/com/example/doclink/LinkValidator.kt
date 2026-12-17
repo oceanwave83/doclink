@@ -62,15 +62,11 @@ object LinkValidator {
             return CheckResult(true, "anchor")
         }
 
-        val decoded = try {
-            URLDecoder.decode(pathPart, StandardCharsets.UTF_8)
-        } catch (e: Exception) {
-            pathPart
-        }
-
+        val decoded = decodePercent(pathPart)
         val base = link.file.parent ?: Paths.get(".")
-        val resolved = if (decoded.startsWith("/") || decoded.startsWith("\\")) {
-            Paths.get(decoded)
+        val candidate = Paths.get(decoded)
+        val resolved = if (candidate.isAbsolute) {
+            candidate.normalize()
         } else {
             base.resolve(decoded).normalize()
         }
@@ -93,13 +89,23 @@ object LinkValidator {
         return path to remainder
     }
 
-    private fun checkHttp(urlString: String, timeoutMs: Int): CheckResult {
+    private fun decodePercent(value: String): String {
+        val encoded = value.replace("+", "%2B")
         return try {
-            val first = request(urlString, "HEAD", timeoutMs)
+            URLDecoder.decode(encoded, StandardCharsets.UTF_8)
+        } catch (e: Exception) {
+            value
+        }
+    }
+
+    private fun checkHttp(urlString: String, timeoutMs: Int): CheckResult {
+        val requestUrl = urlString.substringBefore('#')
+        return try {
+            val first = request(requestUrl, "HEAD", timeoutMs)
             if (first in 200..399) {
                 CheckResult(true, "HTTP $first")
             } else if (first == 405 || first == 403 || first == 400) {
-                val second = request(urlString, "GET", timeoutMs)
+                val second = request(requestUrl, "GET", timeoutMs)
                 if (second in 200..399) {
                     CheckResult(true, "HTTP $second")
                 } else {
@@ -115,12 +121,15 @@ object LinkValidator {
 
     private fun request(urlString: String, method: String, timeoutMs: Int): Int {
         val connection = URL(urlString).openConnection() as HttpURLConnection
-        connection.requestMethod = method
-        connection.connectTimeout = timeoutMs
-        connection.readTimeout = timeoutMs
-        connection.instanceFollowRedirects = true
-        val code = connection.responseCode
-        connection.disconnect()
-        return code
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "doclink/0.1")
+            return connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
     }
 }
