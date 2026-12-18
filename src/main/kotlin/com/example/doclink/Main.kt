@@ -112,8 +112,22 @@ fun collectMarkdownFiles(paths: List<String>): List<Path> {
 }
 
 fun isMarkdown(path: Path): Boolean {
-    return path.fileName.toString().lowercase().endsWith(".md")
+    val fileName = path.fileName.toString().lowercase()
+    val dotIndex = fileName.lastIndexOf('.')
+    if (dotIndex < 0) {
+        return false
+    }
+    return fileName.substring(dotIndex + 1) in MARKDOWN_EXTENSIONS
 }
+
+private val MARKDOWN_EXTENSIONS = setOf(
+    "md",
+    "markdown",
+    "mdown",
+    "mkd",
+    "mkdn",
+    "mdwn"
+)
 
 fun printUsage() {
     println("Usage: doclink [options] [path...]")
