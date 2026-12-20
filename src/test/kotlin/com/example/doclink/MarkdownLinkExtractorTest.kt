@@ -80,4 +80,32 @@ class MarkdownLinkExtractorTest {
         assertEquals("third-missing.md", links[2].target)
         assertEquals(3, links[2].line)
     }
+
+    @Test
+    fun usesFirstMatchingReferenceDefinition() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(
+            file,
+            "[link][ref]\n\n[ref]: first.md\n[ref]: second.md\n"
+        )
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("first.md", links[0].target)
+    }
+
+    @Test
+    fun ignoresLinksInMismatchedFencedBlocks() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(
+            file,
+            "~~~\n[ignored](ignored.md)\n```\n[still-ignored](still-missing.md)\n~~~\n[real](missing.md)\n"
+        )
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("missing.md", links[0].target)
+    }
 }
