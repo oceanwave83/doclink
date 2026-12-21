@@ -1,11 +1,12 @@
 package com.example.doclink
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 
 object MarkdownLinkExtractor {
     fun extract(file: Path): List<Link> {
-        val lines = Files.readAllLines(file)
+        val lines = Files.readAllLines(file, StandardCharsets.UTF_8)
         val definitions = collectDefinitions(lines)
         val result = mutableListOf<Link>()
 
@@ -117,6 +118,15 @@ object MarkdownLinkExtractor {
                         i++
                     }
                 }
+                line[i] == '<' -> {
+                    val parsed = parseAutolinkAt(line, i, file, lineNumber)
+                    if (parsed != null) {
+                        result += parsed.link
+                        i = parsed.nextIndex
+                    } else {
+                        i++
+                    }
+                }
                 else -> i++
             }
         }
@@ -220,8 +230,9 @@ object MarkdownLinkExtractor {
             return ParsedLink(Link(file, lineNumber, target, text), destEnd + 1)
         }
 
-        if (after < n && line[after] == '[') {
-            var j = after + 1
+        val refBracket = skipWhitespace(line, after)
+        if (refBracket < n && line[refBracket] == '[') {
+            var j = refBracket + 1
             val labelStart = j
             while (j < n && line[j] != ']') j++
             if (j >= n) return null
@@ -237,6 +248,51 @@ object MarkdownLinkExtractor {
         val label = normalizeLabel(text)
         val target = definitions[label] ?: return null
         return ParsedLink(Link(file, lineNumber, target, text), bracketClose + 1)
+    }
+
+    private fun parseAutolinkAt(
+        line: String,
+        start: Int,
+        file: Path,
+        lineNumber: Int
+    ): ParsedLink? {
+        val n = line.length
+        if (start >= n || line[start] != '<') return null
+
+        var i = start + 1
+        val contentStart = i
+        while (i < n && line[i] != '>' && !line[i].isWhitespace()) i++
+        if (i >= n || line[i] != '>') return null
+
+        val content = line.substring(contentStart, i)
+        if (content.isEmpty() || content.contains('<')) return null
+
+        val target = if (content.contains('@')) {
+            val atIndex = content.indexOf('@')
+            if (content.contains(':') || atIndex <= 0 || atIndex == content.length - 1) {
+                val colon = content.indexOf(':')
+                if (colon <= 0) return null
+                val scheme = content.substring(0, colon)
+                if (!scheme.matches(Regex("[A-Za-z][A-Za-z0-9+.-]*"))) return null
+                content
+            } else {
+                "mailto:$content"
+            }
+        } else {
+            val colon = content.indexOf(':')
+            if (colon <= 0) return null
+            val scheme = content.substring(0, colon)
+            if (!scheme.matches(Regex("[A-Za-z][A-Za-z0-9+.-]*"))) return null
+            content
+        }
+
+        return ParsedLink(Link(file, lineNumber, target, content), i + 1)
+    }
+
+    private fun skipWhitespace(line: String, start: Int): Int {
+        var i = start
+        while (i < line.length && line[i].isWhitespace()) i++
+        return i
     }
 
     private fun normalizeLabel(label: String): String {

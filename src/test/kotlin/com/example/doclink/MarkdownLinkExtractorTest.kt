@@ -108,4 +108,35 @@ class MarkdownLinkExtractorTest {
         assertEquals(1, links.size)
         assertEquals("missing.md", links[0].target)
     }
+
+    @Test
+    fun extractsAutolinks() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(
+            file,
+            "See <https://example.com/x> and <person@example.com>.\n<br>\n[real](missing.md)\n"
+        )
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(3, links.size)
+        assertEquals("https://example.com/x", links[0].target)
+        assertEquals("mailto:person@example.com", links[1].target)
+        assertEquals("missing.md", links[2].target)
+    }
+
+    @Test
+    fun extractsReferenceLinksWithWhitespaceBeforeLabel() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(
+            file,
+            "[first] [ref]\n\n[ref]: missing.md\n"
+        )
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("missing.md", links[0].target)
+        assertEquals(1, links[0].line)
+    }
 }

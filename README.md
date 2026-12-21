@@ -48,5 +48,6 @@ Broken links are reported as `file:line: target -> reason`. The final line summa
 - Scans common Markdown files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, and `.mdwn`).
 - Fenced code blocks and inline code spans are ignored.
 - CommonMark reference-style links are resolved from definitions in the same file.
+- CommonMark autolinks (`<https://example.com>` and `<name@example.com>`) are checked.
 - Mailto, tel, anchor-only, and data links are treated as valid.
 - Relative local links are resolved from the Markdown file containing them.
