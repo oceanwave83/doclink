@@ -7,7 +7,7 @@ import java.nio.file.Path
 object MarkdownLinkExtractor {
     fun extract(file: Path): List<Link> {
         val lines = Files.readAllLines(file, StandardCharsets.UTF_8)
-        val definitions = collectDefinitions(lines)
+        val (definitions, definitionLines) = collectDefinitions(lines)
         val result = mutableListOf<Link>()
 
         var inFence = false
@@ -15,6 +15,8 @@ object MarkdownLinkExtractor {
         var fenceLen = 0
 
         for ((index, line) in lines.withIndex()) {
+            if (index in definitionLines) continue
+
             val fence = parseFence(line)
             if (fence != null) {
                 if (!inFence) {
@@ -40,45 +42,93 @@ object MarkdownLinkExtractor {
         return result
     }
 
-    private fun collectDefinitions(lines: List<String>): Map<String, String> {
+    private fun collectDefinitions(lines: List<String>): Pair<Map<String, String>, Set<Int>> {
         val definitions = linkedMapOf<String, String>()
+        val consumed = mutableSetOf<Int>()
 
         var inFence = false
         var fenceChar: Char? = null
         var fenceLen = 0
 
-        for (line in lines) {
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
             val fence = parseFence(line)
             if (fence != null) {
                 if (!inFence) {
                     inFence = true
                     fenceChar = fence.first
                     fenceLen = fence.second
-                    continue
-                }
-                if (fence.first == fenceChar &&
+                } else if (fence.first == fenceChar &&
                     fence.second >= fenceLen &&
                     fence.third.isEmpty()
                 ) {
                     inFence = false
                     fenceChar = null
                     fenceLen = 0
-                    continue
+                }
+                i++
+                continue
+            }
+            if (inFence) {
+                i++
+                continue
+            }
+
+            val match = Regex("^ {0,3}\\[([^\\]]+)\\]:[ \\t]*(.*)$").find(line)
+            if (match == null) {
+                i++
+                continue
+            }
+
+            val label = normalizeLabel(match.groupValues[1])
+            val consumedLines = mutableListOf(i)
+            var rest = match.groupValues[2]
+            var lastConsumed = i
+
+            if (rest.trim().isEmpty()) {
+                val nextIndex = i + 1
+                if (nextIndex < lines.size) {
+                    val nextLine = lines[nextIndex]
+                    if (parseFence(nextLine) == null &&
+                        nextLine.trim().isNotEmpty() &&
+                        !isTitleStart(nextLine)
+                    ) {
+                        rest = nextLine.trim()
+                        consumedLines += nextIndex
+                        lastConsumed = nextIndex
+
+                        val titleIndex = nextIndex + 1
+                        if (titleIndex < lines.size &&
+                            parseFence(lines[titleIndex]) == null &&
+                            isTitleStart(lines[titleIndex])
+                        ) {
+                            consumedLines += titleIndex
+                            lastConsumed = titleIndex
+                        }
+                    }
+                }
+            } else {
+                val titleIndex = i + 1
+                if (titleIndex < lines.size &&
+                    parseFence(lines[titleIndex]) == null &&
+                    isTitleStart(lines[titleIndex])
+                ) {
+                    consumedLines += titleIndex
+                    lastConsumed = titleIndex
                 }
             }
-            if (inFence) continue
 
-            val match = Regex("^ {0,3}\\[([^\\]]+)\\]:[ \\t]*(.*)$").find(line) ?: continue
-            val label = normalizeLabel(match.groupValues[1])
-            if (label in definitions) continue
-
-            val destination = parseDefinitionDestination(match.groupValues[2].trim())
-            if (destination != null) {
+            val destination = parseDefinitionDestination(rest.trim())
+            if (destination != null && label !in definitions) {
                 definitions[label] = destination
             }
+
+            consumed += consumedLines
+            i = lastConsumed + 1
         }
 
-        return definitions
+        return definitions to consumed
     }
 
     private fun parseDefinitionDestination(rest: String): String? {
@@ -193,6 +243,12 @@ object MarkdownLinkExtractor {
                 val target = line.substring(contentStart, cursor)
                 cursor++
                 while (cursor < n && line[cursor].isWhitespace()) cursor++
+                if (cursor < n && line[cursor] == ')') {
+                    return ParsedLink(Link(file, lineNumber, target, text), cursor + 1)
+                }
+                val titleEnd = skipTitle(line, cursor) ?: return null
+                cursor = titleEnd
+                while (cursor < n && line[cursor].isWhitespace()) cursor++
                 if (cursor >= n || line[cursor] != ')') return null
                 return ParsedLink(Link(file, lineNumber, target, text), cursor + 1)
             }
@@ -297,6 +353,55 @@ object MarkdownLinkExtractor {
 
     private fun normalizeLabel(label: String): String {
         return label.trim().replace(Regex("\\s+"), " ").lowercase()
+    }
+
+    private fun skipTitle(line: String, start: Int): Int? {
+        val n = line.length
+        var c = start
+        if (c >= n) return null
+        return when (line[c]) {
+            '"', '\'' -> {
+                val quote = line[c]
+                c++
+                while (c < n) {
+                    if (line[c] == '\\') {
+                        c += 2
+                        continue
+                    }
+                    if (line[c] == quote) {
+                        return c + 1
+                    }
+                    c++
+                }
+                null
+            }
+            '(' -> {
+                var depth = 0
+                while (c < n) {
+                    val ch = line[c]
+                    if (ch == '\\') {
+                        c += 2
+                        continue
+                    }
+                    if (ch == '(') {
+                        depth++
+                    } else if (ch == ')') {
+                        depth--
+                        if (depth == 0) return c + 1
+                    }
+                    c++
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun isTitleStart(line: String): Boolean {
+        val trimmed = line.trim()
+        return trimmed.startsWith("\"") ||
+            trimmed.startsWith("'") ||
+            trimmed.startsWith("(")
     }
 
     private data class ParsedLink(val link: Link, val nextIndex: Int)
