@@ -155,6 +155,9 @@ object MarkdownLinkExtractor {
 
         while (i < n) {
             when {
+                line[i] == '\\' -> {
+                    i = minOf(i + 2, n)
+                }
                 line[i] == '`' -> {
                     val end = skipCodeSpan(line, i)
                     i = end ?: (i + 1)
@@ -290,7 +293,14 @@ object MarkdownLinkExtractor {
         if (refBracket < n && line[refBracket] == '[') {
             var j = refBracket + 1
             val labelStart = j
-            while (j < n && line[j] != ']') j++
+            while (j < n) {
+                if (line[j] == '\\') {
+                    j += 2
+                    continue
+                }
+                if (line[j] == ']') break
+                j++
+            }
             if (j >= n) return null
 
             val labelRaw = line.substring(labelStart, j)

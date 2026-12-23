@@ -33,7 +33,13 @@ object LinkValidator {
             }
             "file" -> {
                 val path = try {
-                    Paths.get(URI(target))
+                    val uri = URI(target)
+                    val fileUri = if ((uri.query != null || uri.fragment != null) && uri.path != null) {
+                        URI(uri.scheme, uri.authority, uri.path, null, null)
+                    } else {
+                        uri
+                    }
+                    Paths.get(fileUri)
                 } catch (e: Exception) {
                     return CheckResult(false, "invalid file URI: ${e.message}")
                 }

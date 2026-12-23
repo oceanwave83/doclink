@@ -139,4 +139,19 @@ class MarkdownLinkExtractorTest {
         assertEquals("missing.md", links[0].target)
         assertEquals(1, links[0].line)
     }
+
+    @Test
+    fun ignoresEscapedLinkSyntax() {
+        val file = directory.resolve("doc.md")
+        Files.writeString(
+            file,
+            "\\[not a link](missing.md)\n[real](other.md)\n"
+        )
+
+        val links = MarkdownLinkExtractor.extract(file)
+
+        assertEquals(1, links.size)
+        assertEquals("other.md", links[0].target)
+        assertEquals(2, links[0].line)
+    }
 }
