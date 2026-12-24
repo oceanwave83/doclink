@@ -3,6 +3,7 @@ package com.example.doclink
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 object MarkdownLinkExtractor {
     fun extract(file: Path): List<Link> {
@@ -101,7 +102,8 @@ object MarkdownLinkExtractor {
                         val titleIndex = nextIndex + 1
                         if (titleIndex < lines.size &&
                             parseFence(lines[titleIndex]) == null &&
-                            isTitleStart(lines[titleIndex])
+                            isTitleStart(lines[titleIndex]) &&
+                            !hasTitleOnSameLine(rest)
                         ) {
                             consumedLines += titleIndex
                             lastConsumed = titleIndex
@@ -112,7 +114,8 @@ object MarkdownLinkExtractor {
                 val titleIndex = i + 1
                 if (titleIndex < lines.size &&
                     parseFence(lines[titleIndex]) == null &&
-                    isTitleStart(lines[titleIndex])
+                    isTitleStart(lines[titleIndex]) &&
+                    !hasTitleOnSameLine(rest.trim())
                 ) {
                     consumedLines += titleIndex
                     lastConsumed = titleIndex
@@ -129,6 +132,22 @@ object MarkdownLinkExtractor {
         }
 
         return definitions to consumed
+    }
+
+    private fun hasTitleOnSameLine(rest: String): Boolean {
+        val trimmed = rest.trim()
+        if (trimmed.isEmpty()) return false
+        return trimmed.substring(destinationEndIndex(trimmed)).trim().isNotEmpty()
+    }
+
+    private fun destinationEndIndex(rest: String): Int {
+        val trimmed = rest.trim()
+        if (trimmed.startsWith("<")) {
+            val end = trimmed.indexOf('>')
+            return if (end > 0) end + 1 else trimmed.length
+        }
+        val whitespace = trimmed.indexOfFirst { it.isWhitespace() }
+        return if (whitespace >= 0) whitespace else trimmed.length
     }
 
     private fun parseDefinitionDestination(rest: String): String? {
@@ -362,7 +381,7 @@ object MarkdownLinkExtractor {
     }
 
     private fun normalizeLabel(label: String): String {
-        return label.trim().replace(Regex("\\s+"), " ").lowercase()
+        return label.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
     }
 
     private fun skipTitle(line: String, start: Int): Int? {
