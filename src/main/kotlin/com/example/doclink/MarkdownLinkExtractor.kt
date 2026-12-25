@@ -76,15 +76,15 @@ object MarkdownLinkExtractor {
                 continue
             }
 
-            val match = Regex("^ {0,3}\\[([^\\]]+)\\]:[ \\t]*(.*)$").find(line)
-            if (match == null) {
+            val header = parseDefinitionHeader(line)
+            if (header == null) {
                 i++
                 continue
             }
 
-            val label = normalizeLabel(match.groupValues[1])
+            val label = header.first
             val consumedLines = mutableListOf(i)
-            var rest = match.groupValues[2]
+            var rest = header.second
             var lastConsumed = i
 
             if (rest.trim().isEmpty()) {
@@ -132,6 +132,44 @@ object MarkdownLinkExtractor {
         }
 
         return definitions to consumed
+    }
+
+    private fun parseDefinitionHeader(line: String): Pair<String, String>? {
+        var indent = 0
+        while (indent < 3 && indent < line.length && line[indent] == ' ') indent++
+        if (indent >= line.length || line[indent] != '[') return null
+
+        var i = indent + 1
+        val labelStart = i
+        var depth = 0
+        val n = line.length
+
+        while (i < n) {
+            val c = line[i]
+            if (c == '\\') {
+                i = minOf(i + 2, n)
+                continue
+            }
+            if (c == '[') {
+                depth++
+            } else if (c == ']') {
+                if (depth == 0) break
+                depth--
+            }
+            i++
+        }
+        if (i >= n) return null
+
+        val labelRaw = line.substring(labelStart, i)
+        val label = normalizeLabel(labelRaw)
+        if (label.isEmpty()) return null
+
+        i++ // Skip the closing bracket.
+        if (i >= n || line[i] != ':') return null
+        i++
+        while (i < n && (line[i] == ' ' || line[i] == '\t')) i++
+
+        return label to line.substring(i)
     }
 
     private fun hasTitleOnSameLine(rest: String): Boolean {
@@ -312,12 +350,18 @@ object MarkdownLinkExtractor {
         if (refBracket < n && line[refBracket] == '[') {
             var j = refBracket + 1
             val labelStart = j
+            var depth = 0
             while (j < n) {
                 if (line[j] == '\\') {
                     j += 2
                     continue
                 }
-                if (line[j] == ']') break
+                if (line[j] == '[') {
+                    depth++
+                } else if (line[j] == ']') {
+                    if (depth == 0) break
+                    depth--
+                }
                 j++
             }
             if (j >= n) return null
