@@ -314,7 +314,6 @@ object MarkdownLinkExtractor {
             }
 
             var parenDepth = 0
-            var destEnd = -1
             var q = cursor
             while (q < n) {
                 val c = line[q]
@@ -322,28 +321,29 @@ object MarkdownLinkExtractor {
                     q += 2
                     continue
                 }
+                if (c.isWhitespace()) break
                 if (c == '(') {
                     parenDepth++
                 } else if (c == ')') {
-                    if (parenDepth == 0) {
-                        destEnd = q
-                        break
-                    }
+                    if (parenDepth == 0) break
                     parenDepth--
                 }
                 q++
             }
-            if (destEnd < 0) return null
 
-            val rawDestination = line.substring(cursor, destEnd).trim()
-            val whitespace = rawDestination.indexOfFirst { it.isWhitespace() }
-            val target = if (whitespace >= 0) {
-                rawDestination.substring(0, whitespace)
-            } else {
-                rawDestination
+            val rawDestination = line.substring(cursor, q).trim()
+            while (q < n && line[q].isWhitespace()) q++
+
+            if (q < n && line[q] == ')') {
+                return ParsedLink(Link(file, lineNumber, rawDestination, text), q + 1)
             }
 
-            return ParsedLink(Link(file, lineNumber, target, text), destEnd + 1)
+            val titleEnd = skipTitle(line, q) ?: return null
+            q = titleEnd
+            while (q < n && line[q].isWhitespace()) q++
+            if (q >= n || line[q] != ')') return null
+
+            return ParsedLink(Link(file, lineNumber, rawDestination, text), q + 1)
         }
 
         val refBracket = skipWhitespace(line, after)
