@@ -460,8 +460,30 @@ object MarkdownLinkExtractor {
     }
 
     private fun normalizeLabel(label: String): String {
-        return label.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+        val unescaped = unescapeBackslashes(label)
+        return unescaped.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
     }
+
+    private fun unescapeBackslashes(value: String): String {
+        val result = StringBuilder(value.length)
+        var i = 0
+        while (i < value.length) {
+            if (value[i] == '\\' && i + 1 < value.length && value[i + 1].isAsciiPunctuation()) {
+                result.append(value[i + 1])
+                i += 2
+            } else {
+                result.append(value[i])
+                i++
+            }
+        }
+        return result.toString()
+    }
+
+    private fun Char.isAsciiPunctuation(): Boolean =
+        this in '!'.. '/' ||
+            this in ':'.. '@' ||
+            this in '['.. '`' ||
+            this in '{'.. '~'
 
     private fun skipTitle(line: String, start: Int): Int? {
         val n = line.length
