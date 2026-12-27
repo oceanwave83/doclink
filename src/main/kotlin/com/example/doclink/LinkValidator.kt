@@ -34,8 +34,8 @@ object LinkValidator {
             "file" -> {
                 val path = try {
                     val uri = URI(target)
-                    val fileUri = if ((uri.query != null || uri.fragment != null) && uri.path != null) {
-                        URI(uri.scheme, uri.authority, uri.path, null, null)
+                    val fileUri = if ((uri.rawQuery != null || uri.rawFragment != null) && uri.rawPath != null) {
+                        URI(uri.scheme, uri.authority, uri.rawPath, null, null)
                     } else {
                         uri
                     }

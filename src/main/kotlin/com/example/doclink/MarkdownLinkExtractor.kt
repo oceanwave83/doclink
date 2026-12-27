@@ -86,6 +86,7 @@ object MarkdownLinkExtractor {
             val consumedLines = mutableListOf(i)
             var rest = header.second
             var lastConsumed = i
+            var titleConsumedIndex: Int? = null
 
             if (rest.trim().isEmpty()) {
                 val nextIndex = i + 1
@@ -107,6 +108,7 @@ object MarkdownLinkExtractor {
                         ) {
                             consumedLines += titleIndex
                             lastConsumed = titleIndex
+                            titleConsumedIndex = titleIndex
                         }
                     }
                 }
@@ -119,16 +121,27 @@ object MarkdownLinkExtractor {
                 ) {
                     consumedLines += titleIndex
                     lastConsumed = titleIndex
+                    titleConsumedIndex = titleIndex
                 }
             }
 
             val destination = parseDefinitionDestination(rest.trim())
-            if (destination != null && label !in definitions) {
+            val validDefinition = destination != null && if (titleConsumedIndex == null) {
+                isValidDefinitionRest(rest.trim())
+            } else {
+                hasOnlyDestination(rest.trim()) && isValidTitleLine(lines[titleConsumedIndex!!])
+            }
+
+            if (validDefinition && label !in definitions) {
                 definitions[label] = destination
             }
 
-            consumed += consumedLines
-            i = lastConsumed + 1
+            if (validDefinition) {
+                consumed += consumedLines
+                i = lastConsumed + 1
+            } else {
+                i++
+            }
         }
 
         return definitions to consumed
@@ -198,6 +211,28 @@ object MarkdownLinkExtractor {
             val destination = if (whitespace >= 0) rest.substring(0, whitespace) else rest
             destination.trim().ifEmpty { null }
         }
+    }
+
+    private fun isValidDefinitionRest(rest: String): Boolean {
+        val trimmed = rest.trim()
+        if (trimmed.isEmpty()) return false
+        val destination = parseDefinitionDestination(trimmed) ?: return false
+        val end = destinationEndIndex(trimmed)
+        val remainder = trimmed.substring(end).trim()
+        return remainder.isEmpty() || skipTitle(remainder, 0) == remainder.length
+    }
+
+    private fun hasOnlyDestination(rest: String): Boolean {
+        val trimmed = rest.trim()
+        if (trimmed.isEmpty()) return false
+        val destination = parseDefinitionDestination(trimmed) ?: return false
+        val end = destinationEndIndex(trimmed)
+        return trimmed.substring(end).trim().isEmpty()
+    }
+
+    private fun isValidTitleLine(line: String): Boolean {
+        val trimmed = line.trim()
+        return trimmed.isNotEmpty() && skipTitle(trimmed, 0) == trimmed.length
     }
 
     private fun extractLine(
