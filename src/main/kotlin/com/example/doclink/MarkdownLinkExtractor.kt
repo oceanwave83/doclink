@@ -218,8 +218,11 @@ object MarkdownLinkExtractor {
         if (trimmed.isEmpty()) return false
         val destination = parseDefinitionDestination(trimmed) ?: return false
         val end = destinationEndIndex(trimmed)
-        val remainder = trimmed.substring(end).trim()
-        return remainder.isEmpty() || skipTitle(remainder, 0) == remainder.length
+        val afterDestination = trimmed.substring(end)
+        val remainder = afterDestination.trim()
+        return remainder.isEmpty() ||
+            (afterDestination.trimStart() != afterDestination &&
+                skipTitle(remainder, 0) == remainder.length)
     }
 
     private fun hasOnlyDestination(rest: String): Boolean {
@@ -337,10 +340,13 @@ object MarkdownLinkExtractor {
                 if (cursor >= n) return null
                 val target = line.substring(contentStart, cursor)
                 cursor++
+                val whitespaceStart = cursor
                 while (cursor < n && line[cursor].isWhitespace()) cursor++
+                val titleSeparated = cursor > whitespaceStart
                 if (cursor < n && line[cursor] == ')') {
                     return ParsedLink(Link(file, lineNumber, target, text), cursor + 1)
                 }
+                if (!titleSeparated) return null
                 val titleEnd = skipTitle(line, cursor) ?: return null
                 cursor = titleEnd
                 while (cursor < n && line[cursor].isWhitespace()) cursor++
@@ -367,12 +373,15 @@ object MarkdownLinkExtractor {
             }
 
             val rawDestination = line.substring(cursor, q).trim()
+            val whitespaceStart = q
             while (q < n && line[q].isWhitespace()) q++
+            val titleSeparated = q > whitespaceStart
 
             if (q < n && line[q] == ')') {
                 return ParsedLink(Link(file, lineNumber, rawDestination, text), q + 1)
             }
 
+            if (!titleSeparated) return null
             val titleEnd = skipTitle(line, q) ?: return null
             q = titleEnd
             while (q < n && line[q].isWhitespace()) q++
