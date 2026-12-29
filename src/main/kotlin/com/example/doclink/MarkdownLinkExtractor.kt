@@ -163,6 +163,13 @@ object MarkdownLinkExtractor {
                 i = minOf(i + 2, n)
                 continue
             }
+            if (c == '`') {
+                val codeEnd = skipCodeSpan(line, i)
+                if (codeEnd != null) {
+                    i = codeEnd
+                    continue
+                }
+            }
             if (c == '[') {
                 depth++
             } else if (c == ']') {
@@ -315,6 +322,13 @@ object MarkdownLinkExtractor {
                 i += 2
                 continue
             }
+            if (c == '`') {
+                val codeEnd = skipCodeSpan(line, i)
+                if (codeEnd != null) {
+                    i = codeEnd
+                    continue
+                }
+            }
             if (c == '[') {
                 depth++
             } else if (c == ']') {
@@ -399,6 +413,13 @@ object MarkdownLinkExtractor {
                 if (line[j] == '\\') {
                     j += 2
                     continue
+                }
+                if (line[j] == '`') {
+                    val codeEnd = skipCodeSpan(line, j)
+                    if (codeEnd != null) {
+                        j = codeEnd
+                        continue
+                    }
                 }
                 if (line[j] == '[') {
                     depth++
