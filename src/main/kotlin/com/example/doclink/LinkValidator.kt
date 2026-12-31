@@ -31,24 +31,7 @@ object LinkValidator {
             "mailto", "tel", "javascript", "data", "ftp", "ftps" -> {
                 CheckResult(true, "skipped ($scheme)")
             }
-            "file" -> {
-                val path = try {
-                    val uri = URI(target)
-                    val fileUri = if (uri.rawPath != null) {
-                        URI(uri.scheme, uri.rawAuthority, uri.rawPath, null, null)
-                    } else {
-                        uri
-                    }
-                    Paths.get(fileUri)
-                } catch (e: Exception) {
-                    return CheckResult(false, "invalid file URI: ${e.message}")
-                }
-                if (Files.exists(path)) {
-                    CheckResult(true, null)
-                } else {
-                    CheckResult(false, "file not found: $path")
-                }
-            }
+            "file" -> validateFileUri(target)
             null -> validateFileTarget(link, target)
             else -> CheckResult(false, "unsupported scheme: $scheme")
         }
@@ -56,31 +39,66 @@ object LinkValidator {
 
     private fun schemeOf(target: String): String? {
         return try {
-            URI(target).scheme?.lowercase()
+            URI(target.replace(" ", "%20")).scheme?.lowercase()
         } catch (e: Exception) {
             null
         }
     }
 
+    private fun validateFileUri(target: String): CheckResult {
+        val uri = try {
+            URI(target.replace(" ", "%20"))
+        } catch (e: Exception) {
+            return CheckResult(false, "invalid file URI: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        val scheme = uri.scheme?.lowercase() ?: "file"
+        val fileUri = if (uri.rawPath != null) {
+            URI(scheme, uri.rawAuthority, uri.rawPath, null, null)
+        } else {
+            uri
+        }
+
+        val path = try {
+            Paths.get(fileUri)
+        } catch (e: Exception) {
+            return CheckResult(false, "invalid file URI: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        return try {
+            if (Files.exists(path)) {
+                CheckResult(true, null)
+            } else {
+                CheckResult(false, "file not found: $path")
+            }
+        } catch (e: Exception) {
+            CheckResult(false, "error: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     private fun validateFileTarget(link: Link, target: String): CheckResult {
-        val (pathPart, _) = splitTarget(target)
-        if (pathPart.isEmpty()) {
-            return CheckResult(true, "anchor")
-        }
+        return try {
+            val (pathPart, _) = splitTarget(target)
+            if (pathPart.isEmpty()) {
+                return CheckResult(true, "anchor")
+            }
 
-        val decoded = decodePercent(pathPart)
-        val base = link.file.parent ?: Paths.get(".")
-        val candidate = Paths.get(decoded)
-        val resolved = if (candidate.isAbsolute) {
-            candidate.normalize()
-        } else {
-            base.resolve(decoded).normalize()
-        }
+            val decoded = decodePercent(pathPart)
+            val base = link.file.parent ?: Paths.get(".")
+            val candidate = Paths.get(decoded)
+            val resolved = if (candidate.isAbsolute) {
+                candidate.normalize()
+            } else {
+                base.resolve(decoded).normalize()
+            }
 
-        return if (Files.exists(resolved)) {
-            CheckResult(true, null)
-        } else {
-            CheckResult(false, "file not found: $resolved")
+            if (Files.exists(resolved)) {
+                CheckResult(true, null)
+            } else {
+                CheckResult(false, "file not found: $resolved")
+            }
+        } catch (e: Exception) {
+            CheckResult(false, "invalid file path: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -106,6 +124,7 @@ object LinkValidator {
 
     private fun checkHttp(urlString: String, timeoutMs: Int): CheckResult {
         val requestUrl = urlString.substringBefore('#')
+            .replaceFirst(Regex("^(https?):", RegexOption.IGNORE_CASE)) { it.value.lowercase() }
         return try {
             val first = request(requestUrl, "HEAD", timeoutMs)
             if (first in 200..399) {
