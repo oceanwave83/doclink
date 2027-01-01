@@ -1,198 +1,371 @@
 package com.example.doclink
 
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
-class MarkdownLinkExtractorTest {
-    @TempDir
-    lateinit var directory: Path
+object MarkdownLinkExtractor {
+    fun extract(file: Path): List<Link> {
+        val lines = Files.readAllLines(file, StandardCharsets.UTF_8)
+        val codeLines = fencedCodeLines(lines)
+        val definitionLines = BooleanArray(lines.size)
+        val definitions = mutableMapOf<String, String>()
 
-    @Test
-    fun extractsInlineLinks() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "# Title\nSee [one](one.md) and [two](https://example.com/x \"title\").\n```\n[ignored](ignored.md)\n```\n"
-        )
+        for (index in lines.indices) {
+            if (codeLines[index]) continue
+            if (parseReferenceDefinition(lines[index], definitions)) {
+                definitionLines[index] = true
+            }
+        }
 
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(2, links.size)
-        assertEquals("one.md", links[0].target)
-        assertEquals(2, links[0].line)
-        assertEquals("https://example.com/x", links[1].target)
+        val result = mutableListOf<Link>()
+        for (index in lines.indices) {
+            if (codeLines[index] || definitionLines[index]) continue
+            parseInlineLinks(file, index + 1, lines[index], definitions, result)
+        }
+        return result
     }
 
-    @Test
-    fun extractsLinksWithBalancedParentheses() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(file, "[x](https://example.com/a_(b))\n")
+    private fun fencedCodeLines(lines: List<String>): BooleanArray {
+        val result = BooleanArray(lines.size)
+        var fenceChar: Char? = null
+        var fenceLength = 0
 
-        val links = MarkdownLinkExtractor.extract(file)
+        for (index in lines.indices) {
+            val line = lines[index]
+            val indent = leadingSpaces(line)
+            val content = line.drop(indent)
 
-        assertEquals(1, links.size)
-        assertEquals("https://example.com/a_(b)", links[0].target)
+            if (fenceChar == null) {
+                if (indent <= 3 && content.length >= 3 && (content[0] == '`' || content[0] == '~')) {
+                    val marker = content[0]
+                    var length = 0
+                    while (length < content.length && content[length] == marker) length++
+                    if (length >= 3) {
+                        fenceChar = marker
+                        fenceLength = length
+                        result[index] = true
+                    }
+                }
+            } else {
+                result[index] = true
+                if (indent <= 3 && content.startsWith(fenceChar.toString().repeat(fenceLength))) {
+                    var length = 0
+                    while (length < content.length && content[length] == fenceChar) length++
+                    if (length >= fenceLength && content.drop(length).trim().isEmpty()) {
+                        fenceChar = null
+                        fenceLength = 0
+                    }
+                }
+            }
+        }
+        return result
     }
 
-    @Test
-    fun extractsAngleBracketDestinations() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(file, "[x](<a b>)\n")
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("a b", links[0].target)
+    private fun leadingSpaces(line: String): Int {
+        var index = 0
+        while (index < line.length && line[index] == ' ') index++
+        return index
     }
 
-    @Test
-    fun ignoresInlineCodeSpans() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "# Title\n[real](missing.md)\n`[ignored](ignored.md)`\n``code with [also-ignored](also-missing.md)``\n"
-        )
+    private fun parseReferenceDefinition(line: String, definitions: MutableMap<String, String>): Boolean {
+        var index = 0
+        while (index < line.length && line[index] == ' ') index++
+        if (index > 3 || index >= line.length || line[index] != '[') return false
 
-        val links = MarkdownLinkExtractor.extract(file)
+        val close = findMatchingBracket(line, index)
+        if (close < 0) return false
+        val label = line.substring(index + 1, close)
 
-        assertEquals(1, links.size)
-        assertEquals("missing.md", links[0].target)
+        var cursor = close + 1
+        if (cursor >= line.length || line[cursor] != ':') return false
+        cursor++
+
+        val whitespaceStart = cursor
+        while (cursor < line.length && (line[cursor] == ' ' || line[cursor] == '\t')) cursor++
+        val hadWhitespace = cursor > whitespaceStart
+        if (cursor >= line.length) return false
+
+        val destinationResult = parseDestination(line, cursor) ?: return false
+        val destination = destinationResult.first
+        cursor = destinationResult.second
+
+        val whitespaceBeforeTitle = cursor < line.length && (line[cursor] == ' ' || line[cursor] == '\t')
+        if (whitespaceBeforeTitle) {
+            while (cursor < line.length && (line[cursor] == ' ' || line[cursor] == '\t')) cursor++
+        }
+
+        if (cursor < line.length && (line[cursor] == '"' || line[cursor] == '\'' || line[cursor] == '(')) {
+            if (whitespaceBeforeTitle) {
+                val titleEnd = parseTitle(line, cursor)
+                if (titleEnd == null) return false
+                cursor = titleEnd
+            }
+        }
+
+        while (cursor < line.length && (line[cursor] == ' ' || line[cursor] == '\t')) cursor++
+        if (cursor != line.length) return false
+
+        val normalized = normalizeLabel(label)
+        if (normalized.isNotEmpty() && !definitions.containsKey(normalized)) {
+            definitions[normalized] = destination
+        }
+        return true
     }
 
-    @Test
-    fun extractsReferenceLinks() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "[first][ref]\n[collapsed][]\n[shortcut]\n\n[ref]: missing.md\n[collapsed]: also-missing.md\n[shortcut]: third-missing.md\n"
-        )
+    private fun parseDestination(input: String, start: Int): Pair<String, Int>? {
+        var index = start
+        if (index >= input.length) return null
 
-        val links = MarkdownLinkExtractor.extract(file)
+        if (input[index] == '<') {
+            val close = input.indexOf('>', index + 1)
+            if (close < 0) return null
+            return input.substring(index + 1, close) to (close + 1)
+        }
 
-        assertEquals(3, links.size)
-        assertEquals("missing.md", links[0].target)
-        assertEquals(1, links[0].line)
-        assertEquals("also-missing.md", links[1].target)
-        assertEquals(2, links[1].line)
-        assertEquals("third-missing.md", links[2].target)
-        assertEquals(3, links[2].line)
+        val begin = index
+        while (index < input.length && !input[index].isWhitespace()) index++
+        if (index == begin) return null
+        return input.substring(begin, index) to index
     }
 
-    @Test
-    fun usesFirstMatchingReferenceDefinition() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "[link][ref]\n\n[ref]: first.md\n[ref]: second.md\n"
-        )
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("first.md", links[0].target)
+    private fun parseTitle(input: String, start: Int): Int? {
+        val closing = if (input[start] == '(') ')' else input[start]
+        var index = start + 1
+        while (index < input.length) {
+            if (input[index] == '\\') {
+                index += 2
+                continue
+            }
+            if (input[index] == closing) return index + 1
+            index++
+        }
+        return null
     }
 
-    @Test
-    fun ignoresLinksInMismatchedFencedBlocks() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "~~~\n[ignored](ignored.md)\n```\n[still-ignored](still-missing.md)\n~~~\n[real](missing.md)\n"
-        )
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("missing.md", links[0].target)
+    private fun normalizeLabel(label: String): String {
+        return label.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
     }
 
-    @Test
-    fun extractsAutolinks() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "See <https://example.com/x> and <person@example.com>.\n<br>\n[real](missing.md)\n"
-        )
+    private fun parseInlineLinks(
+        file: Path,
+        lineNumber: Int,
+        text: String,
+        definitions: Map<String, String>,
+        result: MutableList<Link>
+    ) {
+        var index = 0
+        val length = text.length
 
-        val links = MarkdownLinkExtractor.extract(file)
+        while (index < length) {
+            if (text[index] == '`') {
+                val end = skipCodeSpan(text, index)
+                if (end != null) {
+                    index = end
+                    continue
+                }
+                index++
+                continue
+            }
 
-        assertEquals(3, links.size)
-        assertEquals("https://example.com/x", links[0].target)
-        assertEquals("mailto:person@example.com", links[1].target)
-        assertEquals("missing.md", links[2].target)
+            if (text[index] == '\\') {
+                index = minOf(index + 2, length)
+                continue
+            }
+
+            if (text[index] == '<') {
+                val close = text.indexOf('>', index + 1)
+                if (close > index) {
+                    val content = text.substring(index + 1, close)
+                    if (isAutolink(content)) {
+                        val target = if (content.contains('@') && !content.contains(':')) {
+                            "mailto:$content"
+                        } else {
+                            content
+                        }
+                        result.add(Link(file, lineNumber, target))
+                        index = close + 1
+                        continue
+                    }
+                }
+                index++
+                continue
+            }
+
+            if (text[index] == '[') {
+                val close = findMatchingBracket(text, index)
+                if (close > index) {
+                    val linkText = text.substring(index + 1, close)
+                    var cursor = close + 1
+                    val whitespaceStart = cursor
+                    while (cursor < length && (text[cursor] == ' ' || text[cursor] == '\t')) cursor++
+
+                    var consumed = false
+                    if (cursor < length && text[cursor] == '(') {
+                        val parsed = parseInlineDestination(text, cursor)
+                        if (parsed != null) {
+                            val (destination, end) = parsed
+                            result.add(Link(file, lineNumber, destination.trim()))
+                            index = end + 1
+                            consumed = true
+                        }
+                    } else if (cursor < length && text[cursor] == '[') {
+                        val labelClose = findMatchingBracket(text, cursor)
+                        if (labelClose > cursor) {
+                            val label = text.substring(cursor + 1, labelClose)
+                            val resolved = resolveReference(label, linkText, definitions)
+                            if (resolved != null) {
+                                result.add(Link(file, lineNumber, resolved))
+                            }
+                            index = labelClose + 1
+                            consumed = true
+                        }
+                    } else {
+                        val resolved = definitions[normalizeLabel(linkText)]
+                        if (resolved != null) {
+                            result.add(Link(file, lineNumber, resolved))
+                        }
+                        index = close + 1
+                        consumed = true
+                    }
+
+                    if (!consumed) {
+                        index = close + 1
+                    }
+                    continue
+                }
+                index++
+                continue
+            }
+
+            index++
+        }
     }
 
-    @Test
-    fun extractsReferenceLinksWithWhitespaceBeforeLabel() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "[first] [ref]\n\n[ref]: missing.md\n"
-        )
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("missing.md", links[0].target)
-        assertEquals(1, links[0].line)
+    private fun resolveReference(label: String, linkText: String, definitions: Map<String, String>): String? {
+        val key = if (label.trim().isEmpty()) normalizeLabel(linkText) else normalizeLabel(label)
+        return definitions[key]
     }
 
-    @Test
-    fun ignoresEscapedLinkSyntax() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "\\[not a link](missing.md)\n[real](other.md)\n"
-        )
+    private fun parseInlineDestination(input: String, openParen: Int): Pair<String, Int>? {
+        var index = openParen + 1
+        val length = input.length
+        while (index < length && (input[index] == ' ' || input[index] == '\t')) index++
 
-        val links = MarkdownLinkExtractor.extract(file)
+        val destination: String
+        if (index < length && input[index] == '<') {
+            val close = input.indexOf('>', index + 1)
+            if (close < 0) return null
+            destination = input.substring(index + 1, close)
+            index = close + 1
+        } else {
+            val start = index
+            var depth = 0
+            while (index < length) {
+                val char = input[index]
+                if (char == '\\') {
+                    index += 2
+                    continue
+                }
+                if (char == '(') {
+                    depth++
+                    index++
+                    continue
+                }
+                if (char == ')') {
+                    if (depth == 0) break
+                    depth--
+                    index++
+                    continue
+                }
+                if (char.isWhitespace()) break
+                index++
+            }
+            if (index == start) return null
+            destination = input.substring(start, index).trim()
+        }
 
-        assertEquals(1, links.size)
-        assertEquals("other.md", links[0].target)
-        assertEquals(2, links[0].line)
+        while (index < length && (input[index] == ' ' || input[index] == '\t')) index++
+        if (index < length && (input[index] == '"' || input[index] == '\'' || input[index] == '(')) {
+            val titleEnd = parseTitle(input, index)
+            if (titleEnd == null) return null
+            index = titleEnd
+            while (index < length && (input[index] == ' ' || input[index] == '\t')) index++
+        }
+
+        if (index >= length || input[index] != ')') return null
+        return destination to index
     }
 
-    @Test
-    fun ignoresLinksInThreeSpaceIndentedFencedBlocks() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "   ```\n[ignored](ignored.md)\n   ```\n[real](missing.md)\n"
-        )
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("missing.md", links[0].target)
+    private fun skipCodeSpan(text: String, start: Int): Int? {
+        var count = 0
+        while (start + count < text.length && text[start + count] == '`') count++
+        var index = start + count
+        while (index < text.length) {
+            if (text[index] == '`') {
+                var run = 0
+                while (index + run < text.length && text[index + run] == '`') run++
+                if (run == count) return index + run
+                index += run
+            } else if (text[index] == '\\') {
+                index += 2
+            } else {
+                index++
+            }
+        }
+        return null
     }
 
-    @Test
-    fun resolvesReferenceDefinitionsIndentedByThreeSpaces() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(
-            file,
-            "[link][ref]\n\n   [ref]: missing.md\n"
-        )
-
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("missing.md", links[0].target)
+    private fun findMatchingBracket(text: String, start: Int): Int {
+        var depth = 0
+        var index = start
+        while (index < text.length) {
+            if (text[index] == '\\') {
+                index += 2
+                continue
+            }
+            if (text[index] == '`') {
+                val end = skipCodeSpan(text, index)
+                if (end != null) {
+                    index = end
+                    continue
+                }
+                index++
+                continue
+            }
+            if (text[index] == '[') {
+                depth++
+                index++
+            } else if (text[index] == ']') {
+                depth--
+                if (depth == 0) return index
+                index++
+            } else {
+                index++
+            }
+        }
+        return -1
     }
 
-    @Test
-    fun preservesBackslashesBeforeNonPunctuationInDestinations() {
-        val file = directory.resolve("doc.md")
-        Files.writeString(file, "[x](a\\b.md)\n")
+    private fun isAutolink(content: String): Boolean {
+        if (content.isEmpty() || content.contains(' ')) return false
+        val atIndex = content.indexOf('@')
+        if (atIndex > 0 && atIndex == content.lastIndexOf('@') && !content.contains(':')) {
+            val local = content.substring(0, atIndex)
+            val domain = content.substring(atIndex + 1)
+            return local.isNotEmpty() &&
+                domain.contains('.') &&
+                !domain.startsWith('.') &&
+                !domain.endsWith('.')
+        }
 
-        val links = MarkdownLinkExtractor.extract(file)
-
-        assertEquals(1, links.size)
-        assertEquals("a\\b.md", links[0].target)
+        val colon = content.indexOf(':')
+        if (colon > 0) {
+            val scheme = content.substring(0, colon)
+            return scheme[0].isLetter() &&
+                scheme.all { it.isLetterOrDigit() || it == '+' || it == '.' || it == '-' }
+        }
+        return false
     }
 }
